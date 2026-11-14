@@ -95,6 +95,15 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 		$print = GETPOST('optioncss', 'alphanohtml');
 		if($print == 'print') return 0;
 
+		// No history bar on a page shown without the top menu: a page opened in a window or a frame of another page
+		// (dol_hide_topmenu=1, as the agenda of a mail application), the history belongs to the page around it
+		if (!empty($conf->dol_hide_topmenu) || GETPOSTINT('dol_hide_topmenu')) return 0;
+
+		// No history bar on full-screen applications (comma separated URL parts, hidden conf)
+		foreach (explode(',', getDolGlobalString('USERNAVHISTORY_EXCLUDED_URLS', '/communicationhub/')) as $excludedUrl) {
+			if (trim($excludedUrl) !== '' && strpos($_SERVER['PHP_SELF'], trim($excludedUrl)) !== false) return 0;
+		}
+
 		$langs->load('usernavhistory@usernavhistory');
 
 		$aFilters = ['fk_user' => $user->id];
