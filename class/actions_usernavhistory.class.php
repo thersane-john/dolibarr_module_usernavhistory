@@ -71,6 +71,11 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 	 */
 	private static $recorded = false;
 
+	/**
+	 * @var bool True once the bar is printed. A page refused after its header prints a second header (accessforbidden)
+	 */
+	private static $printed = false;
+
 
 	/**
 	 * Constructor
@@ -117,6 +122,11 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 		global $user, $langs;
 
 		$this->resprints = '';
+
+		if (self::$printed) {
+			return 0;
+		}
+		self::$printed = true;
 
 		dol_include_once('/usernavhistory/class/usernavhistoryvisit.class.php');
 
@@ -167,7 +177,9 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 
 		// Nothing to show: no empty bar
 		if (!empty($lines)) {
-			$this->resprints = $this->getBarHtml($lines, $currentKey);
+			dol_include_once('/usernavhistory/class/usernavhistoryview.class.php');
+			$view = new UserNavHistoryView();
+			$this->resprints = $view->getBarHtml($lines, $currentKey);
 		}
 
 		return 0;
@@ -191,159 +203,6 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 		}
 
 		return null;
-	}
-
-	/**
-	 * Return the HTML link to a visited page
-	 *
-	 * @param	array	$line		Line of UserNavHistoryVisit::fetchLastObjects(), or one of its tabs
-	 * @param	string	$html		HTML content of the link
-	 * @param	bool	$tooltip	True to add the tooltip of the object
-	 * @return	string				HTML
-	 */
-	private function getLink($line, $html, $tooltip = false)
-	{
-		global $conf;
-
-		$url = DOL_URL_ROOT.$line['url'];
-		if (!empty($line['mainmenu']) && strpos($url, 'mainmenu=') === false) {
-			$url .= (strpos($url, '?') !== false ? '&' : '?').'mainmenu='.urlencode($line['mainmenu']);
-		}
-
-		$attributes = '';
-		if ($tooltip) {
-			if (getDolGlobalInt('MAIN_ENABLE_AJAX_TOOLTIP') && empty($conf->dol_no_mouse_hover) && UserNavHistory::isLoadableByCore($line['element_type'])) {
-				$params = array('id' => (int) $line['element_id'], 'objecttype' => $line['element_type']);
-				$attributes = ' class="classforajaxtooltip" title="tocomplete" data-params="'.dol_escape_htmltag(json_encode($params)).'"';
-			} else {
-				$attributes = ' title="'.dol_escape_htmltag($line['label']).'"';
-			}
-		}
-
-		return '<a href="'.dol_escape_htmltag($url).'"'.$attributes.'>'.$html.'</a>';
-	}
-
-	/**
-	 * Return the HTML of the bar and of its panel
-	 *
-	 * @param	array	$lines			Lines of UserNavHistoryVisit::fetchLastObjects(), in chronological order
-	 * @param	string	$currentKey		Key of the line of the current page, empty if none
-	 * @return	string					HTML
-	 */
-	private function getBarHtml($lines, $currentKey)
-	{
-		global $langs;
-
-		$title = dol_escape_htmltag($langs->trans('UserNavHistoryTitle'));
-
-		$out = '<nav class="usernavhistory" aria-label="'.$title.'">';
-		$out .= '<button type="button" class="usernavhistory__toggle" aria-expanded="false" aria-controls="usernavhistory-panel"';
-		$out .= ' title="'.dol_escape_htmltag($langs->trans('UserNavHistoryOpen')).'" aria-label="'.dol_escape_htmltag($langs->trans('UserNavHistoryOpen')).'">';
-		$out .= '<span class="fas fa-history" aria-hidden="true"></span>';
-		$out .= '<span class="usernavhistory__more" hidden></span>';
-		$out .= '<span class="fas fa-caret-down" aria-hidden="true"></span>';
-		$out .= '</button>';
-
-		$menus = ''; // Out of the list: the list cuts what goes over its edges
-		$out .= '<ol class="usernavhistory__list">';
-		foreach ($lines as $key => $line) {
-			$out .= '<li class="usernavhistory__item"'.($key === $currentKey ? ' aria-current="page"' : '').'>';
-			$out .= '<span class="usernavhistory__label">'.$this->getLink($line, $this->getLabelHtml($line), true).'</span>';
-			if (count($line['tabs']) > 1) {
-				$menuid = 'usernavhistory-tabs-'.dol_escape_htmltag(preg_replace('/[^a-z0-9_]/i', '_', $key));
-				$menulabel = dol_escape_htmltag($langs->transnoentitiesnoconv('UserNavHistoryTabsOf', $line['label']));
-				$out .= '<button type="button" class="usernavhistory__tabstoggle" aria-expanded="false" aria-controls="'.$menuid.'" aria-label="'.$menulabel.'">';
-				$out .= '<span class="fas fa-caret-down" aria-hidden="true"></span></button>';
-				$menus .= '<div id="'.$menuid.'" class="usernavhistory__tabs" role="group" aria-label="'.$menulabel.'" hidden><ul>';
-				foreach ($line['tabs'] as $tab) {
-					$menus .= '<li>'.$this->getLink($tab, dol_escape_htmltag($tab['tab_label']));
-					$menus .= '<span class="usernavhistory__time">'.$this->getDateHtml($tab['date']).'</span></li>';
-				}
-				$menus .= '</ul></div>';
-			}
-			$out .= '</li>';
-		}
-		$out .= '</ol>'.$menus;
-
-		$out .= $this->getPanelHtml($lines, $currentKey, $title);
-		$out .= '</nav>';
-
-		// Loaded right after the bar and without defer, to hide the oldest elements before the first display
-		$jsfile = '/usernavhistory/js/usernavhistory.js';
-		$out .= '<script src="'.dol_escape_htmltag(dol_buildpath($jsfile, 1)).'?v='.((int) @filemtime(dol_buildpath($jsfile, 0))).'"></script>';
-
-		return $out;
-	}
-
-	/**
-	 * Return the picto and the name of an object
-	 *
-	 * @param	array	$line	Line of UserNavHistoryVisit::fetchLastObjects()
-	 * @return	string			HTML
-	 */
-	private function getLabelHtml($line)
-	{
-		return img_picto('', $line['picto'], 'class="paddingright"').dol_escape_htmltag($line['label']);
-	}
-
-	/**
-	 * Return the time of a visit, with its day if it is not today
-	 *
-	 * @param	int		$date	Timestamp
-	 * @return	string			HTML
-	 */
-	private function getDateHtml($date)
-	{
-		$isToday = dol_print_date($date, '%Y%m%d', 'tzuserrel') === dol_print_date(dol_now(), '%Y%m%d', 'tzuserrel');
-
-		return dol_print_date($date, $isToday ? 'hour' : 'dayhour', 'tzuserrel');
-	}
-
-	/**
-	 * Return the HTML of the panel: most recent element first, grouped by day
-	 *
-	 * @param	array	$lines			Lines in chronological order
-	 * @param	string	$currentKey		Key of the line of the current page, empty if none
-	 * @param	string	$title			Title of the panel, already escaped
-	 * @return	string					HTML
-	 */
-	private function getPanelHtml($lines, $currentKey, $title)
-	{
-		global $langs;
-
-		$now = dol_now();
-		$today = dol_print_date($now, '%Y%m%d', 'tzuserrel');
-		$yesterday = dol_print_date($now - 86400, '%Y%m%d', 'tzuserrel');
-
-		$out = '<div id="usernavhistory-panel" class="usernavhistory__panel" role="dialog" aria-label="'.$title.'" tabindex="-1" hidden>';
-		$out .= '<div class="usernavhistory__panelhead"><strong>'.$title.'</strong>';
-		$out .= '<button type="button" class="usernavhistory__close" aria-label="'.dol_escape_htmltag($langs->trans('UserNavHistoryClose')).'">';
-		$out .= '<span class="fas fa-times" aria-hidden="true"></span></button></div>';
-
-		$previousDay = '';
-		foreach (array_reverse($lines, true) as $key => $line) {
-			$day = dol_print_date($line['date'], '%Y%m%d', 'tzuserrel');
-			if ($day !== $previousDay) {
-				if ($previousDay !== '') {
-					$out .= '</ul>';
-				}
-				if ($day === $today) {
-					$label = $langs->trans('Today');
-				} elseif ($day === $yesterday) {
-					$label = $langs->trans('Yesterday');
-				} else {
-					$label = dol_print_date($line['date'], 'daytext', 'tzuserrel');
-				}
-				$out .= '<div class="usernavhistory__day">'.dol_escape_htmltag($label).'</div><ul>';
-				$previousDay = $day;
-			}
-			$out .= '<li'.($key === $currentKey ? ' aria-current="page"' : '').'>';
-			$out .= '<span class="usernavhistory__time">'.dol_print_date($line['date'], 'hour', 'tzuserrel').'</span>';
-			$out .= '<span class="usernavhistory__name">'.$this->getLink($line, $this->getLabelHtml($line)).'</span></li>';
-		}
-		$out .= '</ul></div>';
-
-		return $out;
 	}
 
 	/**

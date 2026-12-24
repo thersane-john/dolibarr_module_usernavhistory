@@ -291,6 +291,216 @@ class UserNavHistoryVisit
 	}
 
 	/**
+	 * Return a page of the whole history of a user: one row per object and day, the most recent first
+	 *
+	 * @param User		$user		User
+	 * @param int		$limit		Maximum number of rows
+	 * @param string	$cursor		Position returned by the previous page, empty for the first page
+	 * @param string	$search		Text to search in the names
+	 * @param string	$element	Type of object (property element), empty for all
+	 * @return array|int			array('rows' => array, 'cursor' => string), cursor is empty after the last page. -1 if KO
+	 */
+	public function fetchHistory($user, $limit, $cursor = '', $search = '', $element = '')
+	{
+		global $conf;
+
+		$where = " WHERE entity = ".((int) $conf->entity)." AND fk_user = ".((int) $user->id);
+		$filters = '';
+		if ($search !== '') {
+			$filters .= " AND LOWER(label) LIKE '%".$this->db->escape($this->db->escapeforlike(dol_strtolower($search)))."%'";
+		}
+		if ($element !== '') {
+			$filters .= " AND object_element = '".$this->db->escape($element)."'";
+		}
+
+		$rows = array();
+		$readable = array(); // Result of the checks by object: the same one is often there on several days
+		$batch = $limit + 1;
+		$loops = 0;
+		$position = self::parseCursor($cursor);
+		do {
+			// Position by values and not by offset: a visit recorded in the meantime does not shift the next page
+			$sql = "SELECT visit_day, element_type, element_id, MAX(date_last_view) as last_view";
+			$sql .= " FROM ".MAIN_DB_PREFIX.self::TABLE.$where.$filters;
+			$sql .= " GROUP BY visit_day, element_type, element_id";
+			if ($position !== null) {
+				$date = "'".$this->db->escape($position['date'])."'";
+				$type = "'".$this->db->escape($position['type'])."'";
+				$sql .= " HAVING MAX(date_last_view) < ".$date." OR (MAX(date_last_view) = ".$date." AND (element_type < ".$type;
+				$sql .= " OR (element_type = ".$type." AND element_id < ".((int) $position['id'])."))) ";
+			}
+			$sql .= " ORDER BY last_view DESC, element_type DESC, element_id DESC";
+			$sql .= $this->db->plimit($batch);
+			$resql = $this->db->query($sql);
+			if (!$resql) {
+				$this->error = $this->db->lasterror();
+				return -1;
+			}
+			$groups = array();
+			while ($obj = $this->db->fetch_object($resql)) {
+				$groups[] = $obj;
+			}
+			$this->db->free($resql);
+			if (empty($groups)) {
+				return array('rows' => $rows, 'cursor' => '');
+			}
+
+			$details = $this->fetchDetails($where, $groups);
+			if (!is_array($details)) {
+				return -1;
+			}
+
+			// Objects not checked yet
+			$tocheck = array();
+			foreach ($details as $detail) {
+				$key = $detail['element_type'].'_'.$detail['element_id'];
+				if (!isset($readable[$key])) {
+					$tocheck[$key] = $detail;
+					$readable[$key] = false;
+				}
+			}
+			foreach ($this->removeDeleted($tocheck) as $key => $detail) {
+				$readable[$key] = $this->canUserRead($user, $detail);
+			}
+
+			foreach ($groups as $group) {
+				if (count($rows) >= $limit) {
+					// At least one more row to look at
+					return array('rows' => $rows, 'cursor' => self::buildCursor($position));
+				}
+				$position = array('date' => $group->last_view, 'type' => $group->element_type, 'id' => (int) $group->element_id);
+				$key = $group->element_type.'_'.$group->element_id;
+				if (!empty($readable[$key]) && isset($details[$group->visit_day.'_'.$key])) {
+					$rows[] = $details[$group->visit_day.'_'.$key];
+				}
+			}
+			if (count($groups) < $batch) {
+				return array('rows' => $rows, 'cursor' => '');
+			}
+			$loops++;
+		} while ($loops < 10); // Many hidden rows in a row: let the user ask for the rest
+
+		return array('rows' => $rows, 'cursor' => self::buildCursor($position));
+	}
+
+	/**
+	 * Read the visits of some objects on some days
+	 *
+	 * @param string	$where		SQL condition on the user and the entity
+	 * @param array		$groups		Lines with visit_day, element_type and element_id
+	 * @return array|int			Lines with key day_type_id, see fetchLastObjects(). -1 if KO
+	 */
+	private function fetchDetails($where, $groups)
+	{
+		$ids = array();
+		$days = array();
+		foreach ($groups as $group) {
+			$ids[$group->element_type][(int) $group->element_id] = (int) $group->element_id;
+			$days[$group->visit_day] = "'".$this->db->escape($group->visit_day)."'";
+		}
+		$conditions = array();
+		foreach ($ids as $type => $list) {
+			$conditions[] = "(element_type = '".$this->db->escape($type)."' AND element_id IN (".$this->db->sanitize(implode(',', $list))."))";
+		}
+
+		$sql = "SELECT visit_day, element_type, element_id, tab, tab_label, label, url, picto, mainmenu, object_module, object_element, object_table, date_last_view";
+		$sql .= " FROM ".MAIN_DB_PREFIX.self::TABLE.$where;
+		$sql .= " AND visit_day IN (".implode(',', $days).") AND (".implode(' OR ', $conditions).")";
+		$sql .= " ORDER BY date_last_view DESC, rowid DESC";
+		$resql = $this->db->query($sql);
+		if (!$resql) {
+			$this->error = $this->db->lasterror();
+			return -1;
+		}
+		$details = array();
+		while ($obj = $this->db->fetch_object($resql)) {
+			$line = (array) $obj;
+			$line['date'] = $this->db->jdate($obj->date_last_view);
+			$key = $obj->visit_day.'_'.$obj->element_type.'_'.$obj->element_id;
+			if (!isset($details[$key])) {
+				$details[$key] = $line;
+				$details[$key]['tabs'] = array();
+			}
+			if ((string) $obj->tab_label !== '') {
+				$details[$key]['tabs'][$obj->tab] = $line;
+			}
+		}
+		$this->db->free($resql);
+
+		return $details;
+	}
+
+	/**
+	 * Build the text that keeps a position in the history
+	 *
+	 * @param array $position array('date' => string, 'type' => string, 'id' => int)
+	 * @return string
+	 */
+	private static function buildCursor($position)
+	{
+		return $position['date'].'|'.$position['type'].'|'.$position['id'];
+	}
+
+	/**
+	 * Read a text made by buildCursor()
+	 *
+	 * @param string $cursor Text
+	 * @return array|null    Null if the text is empty or not valid
+	 */
+	private static function parseCursor($cursor)
+	{
+		$regs = array();
+		if (!preg_match('/^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\|([^|]{1,64})\|(\d+)$/', $cursor, $regs)) {
+			return null;
+		}
+
+		return array('date' => $regs[1], 'type' => $regs[2], 'id' => (int) $regs[3]);
+	}
+
+	/**
+	 * Return the types of objects in the history of a user
+	 *
+	 * @param User $user User
+	 * @return string[]  Properties element of the objects
+	 */
+	public function fetchElements($user)
+	{
+		global $conf;
+
+		$sql = "SELECT DISTINCT object_element FROM ".MAIN_DB_PREFIX.self::TABLE;
+		$sql .= " WHERE entity = ".((int) $conf->entity)." AND fk_user = ".((int) $user->id);
+		$elements = array();
+		$resql = $this->db->query($sql);
+		if ($resql) {
+			while ($obj = $this->db->fetch_object($resql)) {
+				$elements[] = $obj->object_element;
+			}
+			$this->db->free($resql);
+		}
+
+		return $elements;
+	}
+
+	/**
+	 * Delete the whole history of a user, on all entities
+	 *
+	 * @param User $user User
+	 * @return int       1 if OK, -1 if KO
+	 */
+	public function clear($user)
+	{
+		// Also the table of the previous versions, or its entries could come back with a new activation of the module
+		foreach (array(self::TABLE, 'user_navhistory') as $table) {
+			if (!$this->db->query("DELETE FROM ".MAIN_DB_PREFIX.$table." WHERE fk_user = ".((int) $user->id))) {
+				$this->error = $this->db->lasterror();
+				return -1;
+			}
+		}
+
+		return 1;
+	}
+
+	/**
 	 * Remove the lines of deleted objects, with one query per table
 	 *
 	 * @param array $lines Lines, with key type_id

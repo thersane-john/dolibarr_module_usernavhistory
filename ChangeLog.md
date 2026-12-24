@@ -5,7 +5,8 @@
 
 
 ## 1.4
-- NEW : history bar on one line, the oldest elements are hidden first when space is missing, long names shortened, panel with the visit times, phone layout - *24/12/2026* - 1.4.0
+- NEW : panel with the whole history loaded on demand: search, type of object, visited tabs with their times, and "Clear my history" - *24/12/2026* - 1.4.0
+- NEW : history bar as chips with the colors of the theme (light and dark), on one line, the oldest elements are hidden first when space is missing, long names shortened, panel with the visit times, phone layout - *24/12/2026* - 1.4.0
 - NEW : visited tabs of each object in a menu of the bar, the name opens the last visited tab. Notes, documents and other tabs are now recorded - *24/12/2026* - 1.4.0
 - NEW : visits kept 90 days (setup), one line per object, tab and day. New table: the module must be disabled then enabled again - *24/12/2026* - 1.4.0
 - NEW : far fewer queries on each page, objects are no longer loaded to show the bar - *24/12/2026* - 1.4.0
