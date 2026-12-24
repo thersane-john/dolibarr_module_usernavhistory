@@ -124,6 +124,12 @@ $item->fieldAttr['type'] = 'number';
 $item->fieldAttr['min'] = '0';
 $item->fieldAttr['step'] = '1';
 
+$item = $formSetup->newItem('USERNAVHISTORY_RETENTION_DAYS');
+$item->fieldAttr['type'] = 'number';
+$item->fieldAttr['min'] = '0';
+$item->fieldAttr['step'] = '1';
+$item->helpText = $langs->trans('USERNAVHISTORY_RETENTION_DAYSHelp');
+
 
 /*
  * Actions

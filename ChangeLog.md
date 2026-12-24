@@ -2,12 +2,16 @@
 
 ## [Unreleased]
 
-- NEW : history bar on one line, the oldest elements are hidden first when space is missing, long names shortened, panel with the visit times, phone layout
-- FIX : public forms (conference and booth suggestions) blocked by the recording of the history for anonymous visitors
-- FIX : nothing shown nor recorded on public pages, customer portals, popups, print pages and for external users
-- FIX : elements the user can no longer read, and deleted elements, are no longer shown
 
 
+## 1.4
+- NEW : history bar on one line, the oldest elements are hidden first when space is missing, long names shortened, panel with the visit times, phone layout - *24/12/2026* - 1.4.0
+- NEW : visited tabs of each object in a menu of the bar, the name opens the last visited tab. Notes, documents and other tabs are now recorded - *24/12/2026* - 1.4.0
+- NEW : visits kept 90 days (setup), one line per object, tab and day. New table: the module must be disabled then enabled again - *24/12/2026* - 1.4.0
+- NEW : far fewer queries on each page, objects are no longer loaded to show the bar - *24/12/2026* - 1.4.0
+- FIX : public forms (conference and booth suggestions) blocked by the recording of the history for anonymous visitors - *24/12/2026* - 1.4.0
+- FIX : nothing shown nor recorded on public pages, customer portals, popups, print pages and for external users - *24/12/2026* - 1.4.0
+- FIX : elements the user can no longer read, and deleted elements, are no longer shown - *24/12/2026* - 1.4.0
 
 ## 1.3
 - FIX : DA026830 : (regression) link not displayed for some objects (like users) because of failure to load the class - *28/08/2025* - 1.3.4

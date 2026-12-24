@@ -72,7 +72,7 @@ class modUserNavHistory extends DolibarrModules
 		$this->editor_url = 'https://www.atm-consulting.fr';
 
 		// Possible values for version are: 'development', 'experimental', 'dolibarr', 'dolibarr_deprecated' or a version string like 'x.y.z'
-		$this->version = '1.3.4';
+		$this->version = '1.4.0';
 		// Url to the file with your last numberversion of this module
 		require_once __DIR__ . '/../../class/techatm.class.php';
 		$this->url_last_version = \userNavHistory\TechATM::getLastModuleVersionUrl($this);
@@ -156,7 +156,8 @@ class modUserNavHistory extends DolibarrModules
 		//                             2 => array('USERNAVHISTORY_MYNEWCONST2', 'chaine', 'myvalue', 'This is another constant to add', 0, 'current', 1)
 		// );
 		$this->const = array(
-			1 => array('USERNAVHISTORY_MAX_ELEMENT_NUMBER', 'chaine', 10, '', 0, 'current')
+			1 => array('USERNAVHISTORY_MAX_ELEMENT_NUMBER', 'chaine', 10, '', 0, 'current'),
+			2 => array('USERNAVHISTORY_RETENTION_DAYS', 'chaine', 90, 'Number of days the visits are kept, 0 to keep them forever', 0, 'current')
 		);
 
 		// Some keys to add into the overwriting translation tables
@@ -296,7 +297,7 @@ class modUserNavHistory extends DolibarrModules
 		global $conf, $langs;
 
 		$result = $this->_load_tables('/usernavhistory/sql/');
-		if ($result < 0) {
+		if ($result <= 0) {
 			return -1; // Do not activate module if error 'not allowed' returned when loading module SQL queries (the _load_table run sql with run_sql with the error allowed parameter set to 'default')
 		}
 
@@ -305,7 +306,22 @@ class modUserNavHistory extends DolibarrModules
 
 		$sql = array();
 
-		return $this->_init($sql, $options);
+		$result = $this->_init($sql, $options);
+		if ($result > 0) {
+			require_once DOL_DOCUMENT_ROOT.'/core/lib/admin.lib.php';
+			dol_include_once('/usernavhistory/class/usernavhistoryvisit.class.php');
+
+			// Start with the entries of the previous versions. Does nothing if there are already visits
+			$visits = new UserNavHistoryVisit($this->db);
+			if ($visits->importPreviousHistory() < 0) {
+				dol_syslog(__METHOD__.' '.$visits->error, LOG_WARNING);
+			}
+
+			// The history is shown and recorded only once this constant is set
+			dolibarr_set_const($this->db, 'USERNAVHISTORY_DB_VERSION', UserNavHistoryVisit::DB_VERSION, 'chaine', 0, '', 0);
+		}
+
+		return $result;
 	}
 
 	/**

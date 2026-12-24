@@ -57,9 +57,19 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 	public $resprints;
 
 	/**
-	 * @var string Key (type_id) of the element shown by the current page, to mark it in the bar
+	 * @var CommonObject|null Object of the current page, given by the hook doActions
 	 */
-	private static $currentElementKey = '';
+	private static $pageObject = null;
+
+	/**
+	 * @var array|null Last tabs prepared by the page: array('object' => CommonObject, 'head' => array)
+	 */
+	private static $tabs = null;
+
+	/**
+	 * @var bool True once the visit of the current page is recorded
+	 */
+	private static $recorded = false;
 
 
 	/**
@@ -108,9 +118,19 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 
 		$this->resprints = '';
 
-		dol_include_once('/usernavhistory/class/usernavhistory.class.php');
+		dol_include_once('/usernavhistory/class/usernavhistoryvisit.class.php');
 
 		if (!UserNavHistory::isAvailableOnPage()) {
+			return 0;
+		}
+
+		$langs->loadLangs(array('main', 'usernavhistory@usernavhistory'));
+
+		if (!UserNavHistoryVisit::isReady()) {
+			// Files updated but module not activated again: the table is missing. Only an administrator can do something
+			if (!empty($user->admin)) {
+				$this->resprints = info_admin($langs->trans('UserNavHistoryActivateAgain'));
+			}
 			return 0;
 		}
 
@@ -119,85 +139,98 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 			return 0;
 		}
 
-		$langs->loadLangs(array('main', 'usernavhistory@usernavhistory'));
-
-		// Read the most recent elements, then put them back in chronological order: the most recent is on the right of the bar
-		$unh = new UserNavHistory($this->db);
-		$records = $unh->fetchAll('DESC', 'date_last_view', $maxElements, 0, array('fk_user' => $user->id));
-		if (!is_array($records)) {
+		$visits = new UserNavHistoryVisit($this->db);
+		$lines = $visits->fetchLastObjects($user, $maxElements);
+		if (!is_array($lines)) {
+			dol_syslog(__METHOD__.' '.$visits->error, LOG_WARNING);
 			return 0;
 		}
 
-		$items = array();
-		foreach (array_reverse($records) as $record) {
-			// Deleted elements are already excluded by fetchAll(). The rights may have changed since the visit
-			if (!UserNavHistory::canUserReadObject($user, $record->object)) {
-				continue;
+		// The most recent is on the right of the bar
+		$lines = array_reverse($lines, true);
+
+		// The visit of the current page is recorded later, once its tab is known: put its object last now
+		$currentKey = '';
+		$pageObject = $this->getPageObject();
+		if ($pageObject !== null) {
+			$key = UserNavHistory::getObjectElementType($pageObject).'_'.((int) $pageObject->id);
+			$tabs = isset($lines[$key]) ? $lines[$key]['tabs'] : array();
+			$data = isset($lines[$key]) || self::$pageObject !== null ? UserNavHistoryVisit::getObjectData($pageObject) : null;
+			if ($data !== null) {
+				$currentKey = $key;
+				$mainmenu = isset($lines[$key]) ? $lines[$key]['mainmenu'] : '';
+				unset($lines[$key]);
+				$lines[$key] = $data + array('mainmenu' => $mainmenu, 'date' => dol_now(), 'tabs' => $tabs);
+				$lines = array_slice($lines, -$maxElements, null, true);
 			}
-			$link = $this->getElementLink($record);
-			if ($link === '') {
-				continue;
-			}
-			$items[] = array(
-				'link' => $link,
-				'date' => $record->date_last_view,
-				'current' => ($record->element_type.'_'.$record->element_id === self::$currentElementKey)
-			);
 		}
 
 		// Nothing to show: no empty bar
-		if (empty($items)) {
-			return 0;
+		if (!empty($lines)) {
+			$this->resprints = $this->getBarHtml($lines, $currentKey);
 		}
-
-		$this->resprints = $this->getBarHtml($items);
 
 		return 0;
 	}
 
 	/**
-	 * Return the HTML link to an element of the history
+	 * Return the object of the current page
 	 *
-	 * @param	UserNavHistory	$record		History record, with its object loaded
-	 * @return	string						HTML link, empty string if there is nothing to show
+	 * @return CommonObject|null
 	 */
-	private function getElementLink($record)
+	private function getPageObject()
 	{
-		if (!method_exists($record->object, 'getNomUrl')) {
-			return dol_escape_htmltag($record->element_type.' : '.$record->element_id);
+		global $object;
+
+		if (self::$pageObject !== null) {
+			return self::$pageObject;
+		}
+		// Many tabs (notes, statistics...) do not have the hook context of the cards
+		if ($object instanceof CommonObject && !empty($object->element) && (int) $object->id > 0 && !preg_match('/(list|index)\.php$/', $_SERVER['PHP_SELF'])) {
+			return $object;
 		}
 
-		if ($record->element_type == 'category') {
-			$record->object->color = '#FFFFFF'; // Hack for categories because link color is calculated regarding category color
+		return null;
+	}
+
+	/**
+	 * Return the HTML link to a visited page
+	 *
+	 * @param	array	$line		Line of UserNavHistoryVisit::fetchLastObjects(), or one of its tabs
+	 * @param	string	$html		HTML content of the link
+	 * @param	bool	$tooltip	True to add the tooltip of the object
+	 * @return	string				HTML
+	 */
+	private function getLink($line, $html, $tooltip = false)
+	{
+		global $conf;
+
+		$url = DOL_URL_ROOT.$line['url'];
+		if (!empty($line['mainmenu']) && strpos($url, 'mainmenu=') === false) {
+			$url .= (strpos($url, '?') !== false ? '&' : '?').'mainmenu='.urlencode($line['mainmenu']);
 		}
 
-		$link = (string) $record->object->getNomUrl(1);
-		if (trim(strip_tags($link)) === '') {
-			return '';
-		}
-
-		// Add the main menu to the link, to open the page with the right menu selected
-		$regs = array();
-		if (preg_match('/<a\s+href="([^"]+)"/', $link, $regs)) {
-			$url = $regs[1];
-			// Property set on the fly by UserNavHistory::getObjectByElement(), empty for an external module
-			$mainmenu = empty($record->object->mainmodule) ? UserNavHistory::getMainMenuFromElement($url) : $record->object->mainmodule;
-			if (!empty($mainmenu)) {
-				$newurl = $url.(strpos($url, '?') !== false ? '&' : '?').'mainmenu='.urlencode($mainmenu);
-				$link = str_replace($regs[0], '<a href="'.$newurl.'"', $link);
+		$attributes = '';
+		if ($tooltip) {
+			if (getDolGlobalInt('MAIN_ENABLE_AJAX_TOOLTIP') && empty($conf->dol_no_mouse_hover) && UserNavHistory::isLoadableByCore($line['element_type'])) {
+				$params = array('id' => (int) $line['element_id'], 'objecttype' => $line['element_type']);
+				$attributes = ' class="classforajaxtooltip" title="tocomplete" data-params="'.dol_escape_htmltag(json_encode($params)).'"';
+			} else {
+				$attributes = ' title="'.dol_escape_htmltag($line['label']).'"';
 			}
 		}
 
-		return $link;
+		return '<a href="'.dol_escape_htmltag($url).'"'.$attributes.'>'.$html.'</a>';
 	}
 
 	/**
 	 * Return the HTML of the bar and of its panel
 	 *
-	 * @param	array	$items	Elements in chronological order: array of array('link' => string, 'date' => int, 'current' => bool)
-	 * @return	string			HTML
+	 * @param	array	$lines			Lines of UserNavHistoryVisit::fetchLastObjects(), in chronological order
+	 * @param	string	$currentKey		Key of the line of the current page, empty if none
+	 * @return	string					HTML
 	 */
-	private function getBarHtml($items)
+	private function getBarHtml($lines, $currentKey)
 	{
 		global $langs;
 
@@ -211,14 +244,28 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 		$out .= '<span class="fas fa-caret-down" aria-hidden="true"></span>';
 		$out .= '</button>';
 
+		$menus = ''; // Out of the list: the list cuts what goes over its edges
 		$out .= '<ol class="usernavhistory__list">';
-		foreach ($items as $item) {
-			$out .= '<li class="usernavhistory__item"'.($item['current'] ? ' aria-current="page"' : '').'>';
-			$out .= '<span class="usernavhistory__label">'.$item['link'].'</span></li>';
+		foreach ($lines as $key => $line) {
+			$out .= '<li class="usernavhistory__item"'.($key === $currentKey ? ' aria-current="page"' : '').'>';
+			$out .= '<span class="usernavhistory__label">'.$this->getLink($line, $this->getLabelHtml($line), true).'</span>';
+			if (count($line['tabs']) > 1) {
+				$menuid = 'usernavhistory-tabs-'.dol_escape_htmltag(preg_replace('/[^a-z0-9_]/i', '_', $key));
+				$menulabel = dol_escape_htmltag($langs->transnoentitiesnoconv('UserNavHistoryTabsOf', $line['label']));
+				$out .= '<button type="button" class="usernavhistory__tabstoggle" aria-expanded="false" aria-controls="'.$menuid.'" aria-label="'.$menulabel.'">';
+				$out .= '<span class="fas fa-caret-down" aria-hidden="true"></span></button>';
+				$menus .= '<div id="'.$menuid.'" class="usernavhistory__tabs" role="group" aria-label="'.$menulabel.'" hidden><ul>';
+				foreach ($line['tabs'] as $tab) {
+					$menus .= '<li>'.$this->getLink($tab, dol_escape_htmltag($tab['tab_label']));
+					$menus .= '<span class="usernavhistory__time">'.$this->getDateHtml($tab['date']).'</span></li>';
+				}
+				$menus .= '</ul></div>';
+			}
+			$out .= '</li>';
 		}
-		$out .= '</ol>';
+		$out .= '</ol>'.$menus;
 
-		$out .= $this->getPanelHtml($items, $title);
+		$out .= $this->getPanelHtml($lines, $currentKey, $title);
 		$out .= '</nav>';
 
 		// Loaded right after the bar and without defer, to hide the oldest elements before the first display
@@ -229,13 +276,38 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 	}
 
 	/**
-	 * Return the HTML of the panel: most recent element first, grouped by day
+	 * Return the picto and the name of an object
 	 *
-	 * @param	array	$items	Elements in chronological order
-	 * @param	string	$title	Title of the panel, already escaped
+	 * @param	array	$line	Line of UserNavHistoryVisit::fetchLastObjects()
 	 * @return	string			HTML
 	 */
-	private function getPanelHtml($items, $title)
+	private function getLabelHtml($line)
+	{
+		return img_picto('', $line['picto'], 'class="paddingright"').dol_escape_htmltag($line['label']);
+	}
+
+	/**
+	 * Return the time of a visit, with its day if it is not today
+	 *
+	 * @param	int		$date	Timestamp
+	 * @return	string			HTML
+	 */
+	private function getDateHtml($date)
+	{
+		$isToday = dol_print_date($date, '%Y%m%d', 'tzuserrel') === dol_print_date(dol_now(), '%Y%m%d', 'tzuserrel');
+
+		return dol_print_date($date, $isToday ? 'hour' : 'dayhour', 'tzuserrel');
+	}
+
+	/**
+	 * Return the HTML of the panel: most recent element first, grouped by day
+	 *
+	 * @param	array	$lines			Lines in chronological order
+	 * @param	string	$currentKey		Key of the line of the current page, empty if none
+	 * @param	string	$title			Title of the panel, already escaped
+	 * @return	string					HTML
+	 */
+	private function getPanelHtml($lines, $currentKey, $title)
 	{
 		global $langs;
 
@@ -249,8 +321,8 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 		$out .= '<span class="fas fa-times" aria-hidden="true"></span></button></div>';
 
 		$previousDay = '';
-		foreach (array_reverse($items) as $item) {
-			$day = dol_print_date($item['date'], '%Y%m%d', 'tzuserrel');
+		foreach (array_reverse($lines, true) as $key => $line) {
+			$day = dol_print_date($line['date'], '%Y%m%d', 'tzuserrel');
 			if ($day !== $previousDay) {
 				if ($previousDay !== '') {
 					$out .= '</ul>';
@@ -260,14 +332,14 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 				} elseif ($day === $yesterday) {
 					$label = $langs->trans('Yesterday');
 				} else {
-					$label = dol_print_date($item['date'], 'daytext', 'tzuserrel');
+					$label = dol_print_date($line['date'], 'daytext', 'tzuserrel');
 				}
 				$out .= '<div class="usernavhistory__day">'.dol_escape_htmltag($label).'</div><ul>';
 				$previousDay = $day;
 			}
-			$out .= '<li'.($item['current'] ? ' aria-current="page"' : '').'>';
-			$out .= '<span class="usernavhistory__time">'.dol_print_date($item['date'], 'hour', 'tzuserrel').'</span>';
-			$out .= '<span class="usernavhistory__name">'.$item['link'].'</span></li>';
+			$out .= '<li'.($key === $currentKey ? ' aria-current="page"' : '').'>';
+			$out .= '<span class="usernavhistory__time">'.dol_print_date($line['date'], 'hour', 'tzuserrel').'</span>';
+			$out .= '<span class="usernavhistory__name">'.$this->getLink($line, $this->getLabelHtml($line)).'</span></li>';
 		}
 		$out .= '</ul></div>';
 
@@ -275,7 +347,7 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 	}
 
 	/**
-	 * Record the visit of an element
+	 * Keep the object of the page. The visit is recorded when the page is shown, not when an action redirects to another page.
 	 *
 	 * @param	array			$parameters		Array of parameters
 	 * @param	CommonObject	$object			The object to process
@@ -285,27 +357,119 @@ class ActionsUserNavHistory  extends \userNavHistory\RetroCompatCommonHookAction
 	 */
 	public function doActions($parameters, &$object, &$action, $hookmanager)
 	{
-		global $user;
-
 		$contexts = explode(':', $parameters['context']);
-		if (!in_array('globalcard', $contexts) || empty($object->element) || empty($object->id)) {
-			return 0;
-		}
-
-		dol_include_once('/usernavhistory/class/usernavhistory.class.php');
-
-		if (!UserNavHistory::isAvailableOnPage()) {
-			return 0;
-		}
-
-		$unh = new UserNavHistory($this->db);
-		$elementType = UserNavHistory::getObjectElementType($object);
-		if ($unh->addElementInUserHistory((int) $user->id, (int) $object->id, $elementType) < 0) {
-			dol_syslog(__METHOD__.' '.$unh->error.' '.implode(',', $unh->errors), LOG_WARNING);
-		} else {
-			self::$currentElementKey = $elementType.'_'.((int) $object->id);
+		if (in_array('globalcard', $contexts) && $object instanceof CommonObject && !empty($object->element) && (int) $object->id > 0) {
+			self::$pageObject = $object;
 		}
 
 		return 0;
+	}
+
+	/**
+	 * Keep the tabs prepared by the page. Called several times by the page, the last call has all the tabs.
+	 *
+	 * @param	array			$parameters		Array of parameters: 'object', 'head'
+	 * @param	CommonObject	$object			The object to process
+	 * @param	string			$action			Current action
+	 * @param	HookManager		$hookmanager	Hook manager
+	 * @return	int								Always 0
+	 */
+	public function completeTabsHead(&$parameters, &$object, &$action, $hookmanager)
+	{
+		if (isset($parameters['object']) && $parameters['object'] instanceof CommonObject && is_array($parameters['head'])) {
+			self::$tabs = array('object' => $parameters['object'], 'head' => $parameters['head']);
+		}
+
+		return 0;
+	}
+
+	/**
+	 * Record the visit when the tabs are shown: the active tab is known
+	 *
+	 * @param	array			$parameters		Array of parameters: 'tabname'
+	 * @param	CommonObject	$object			The object to process
+	 * @param	string			$action			Current action
+	 * @param	HookManager		$hookmanager	Hook manager
+	 * @return	int								Always 0
+	 */
+	public function printTabsHead($parameters, &$object, &$action, $hookmanager)
+	{
+		if (self::$recorded || self::$tabs === null || empty($parameters['tabname'])) {
+			return 0;
+		}
+
+		// A page may show the tabs of a parent first (project of a task): wait for the ones of its own object
+		$tabsObject = self::$tabs['object'];
+		dol_include_once('/usernavhistory/class/usernavhistoryvisit.class.php');
+		$pageObject = $this->getPageObject();
+		if ($pageObject !== null && ($pageObject->element != $tabsObject->element || $pageObject->id != $tabsObject->id)) {
+			return 0;
+		}
+
+		foreach (self::$tabs['head'] as $tab) {
+			if (isset($tab[0], $tab[1], $tab[2]) && (string) $tab[2] === (string) $parameters['tabname']) {
+				// Label without its counter
+				$label = preg_replace('#<span[^>]*class="[^"]*badge[^"]*"[^>]*>.*?</span>#s', '', $tab[1]);
+				$label = trim(html_entity_decode(strip_tags($label), ENT_QUOTES, 'UTF-8'));
+				$url = UserNavHistoryVisit::shortenUrl(html_entity_decode($tab[0], ENT_QUOTES, 'UTF-8'));
+				if ($label !== '' && $url !== '') {
+					$this->recordVisit($tabsObject, (string) $tab[2], $label, $url);
+				}
+				break;
+			}
+		}
+
+		return 0;
+	}
+
+	/**
+	 * Record the visit at the end of the page if it was not done with the tabs
+	 *
+	 * @param	array			$parameters		Array of parameters
+	 * @param	CommonObject	$object			The object to process
+	 * @param	string			$action			Current action
+	 * @param	HookManager		$hookmanager	Hook manager
+	 * @return	int								Always 0
+	 */
+	public function printCommonFooter($parameters, &$object, &$action, $hookmanager)
+	{
+		if (!self::$recorded && self::$pageObject !== null) {
+			$this->recordVisit(self::$pageObject);
+		}
+
+		return 0;
+	}
+
+	/**
+	 * Record the visit of the current page
+	 *
+	 * @param	CommonObject	$object		Object of the page
+	 * @param	string			$tab		Code of the tab
+	 * @param	string			$tabLabel	Label of the tab
+	 * @param	string			$tabUrl		URL of the tab
+	 * @return	void
+	 */
+	private function recordVisit($object, $tab = '', $tabLabel = '', $tabUrl = '')
+	{
+		global $user;
+
+		self::$recorded = true;
+
+		dol_include_once('/usernavhistory/class/usernavhistoryvisit.class.php');
+		if (!UserNavHistory::isAvailableOnPage() || !UserNavHistoryVisit::isReady()) {
+			return;
+		}
+
+		$data = UserNavHistoryVisit::getObjectData($object);
+		if ($data === null) {
+			return;
+		}
+
+		$visits = new UserNavHistoryVisit($this->db);
+		if ($visits->record((int) $user->id, $data, $tab, $tabLabel, $tabUrl) < 0) {
+			dol_syslog(__METHOD__.' '.$visits->error, LOG_WARNING);
+			return;
+		}
+		$visits->purgeOncePerDay();
 	}
 }

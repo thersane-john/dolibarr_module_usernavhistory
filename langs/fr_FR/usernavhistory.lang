@@ -34,5 +34,9 @@ LastNElementViewed=Derniers %s éléments consultés
 UserNavHistoryTitle = Historique
 UserNavHistoryOpen = Ouvrir l'historique
 UserNavHistoryClose = Fermer l'historique
+UserNavHistoryTabsOf = Onglets visités de %s
+UserNavHistoryActivateAgain = Le module Historique navigation utilisateur a été mis à jour : désactivez-le puis réactivez-le pour retrouver la barre d'historique.
 
 USERNAVHISTORY_MAX_ELEMENT_NUMBER = Nombre d'éléments maximum affichés sur le fil d'Ariane
+USERNAVHISTORY_RETENTION_DAYS = Nombre de jours de conservation de l'historique
+USERNAVHISTORY_RETENTION_DAYSHelp = Les visites plus anciennes sont supprimées automatiquement. 0 : elles ne sont jamais supprimées.

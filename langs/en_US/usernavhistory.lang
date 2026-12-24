@@ -34,8 +34,12 @@ LastNElementViewed = Last %s element viewed
 UserNavHistoryTitle = History
 UserNavHistoryOpen = Open the history
 UserNavHistoryClose = Close the history
+UserNavHistoryTabsOf = Visited tabs of %s
+UserNavHistoryActivateAgain = The module User browsing history has been updated: disable it then enable it again to get the history bar back.
 
 USERNAVHISTORY_MAX_ELEMENT_NUMBER = Displayed items in breadcrumb
+USERNAVHISTORY_RETENTION_DAYS = Number of days the history is kept
+USERNAVHISTORY_RETENTION_DAYSHelp = Older visits are deleted automatically. 0: they are never deleted.
 
 #
 # About page

@@ -455,92 +455,6 @@ class UserNavHistory extends CommonObject
 	}
 
 	/**
-	 * Add an element in the user navigation history
-	 * Reorder the user history
-	 * Clean the user history
-	 *
-	 * @param int $userid ID of concerned user
-	 * @param int $elementid ID of element concerned
-	 * @param string $elementtype Type of element concerned
-	 * @param int $nbToKeep Number max of element to keep in history for the user
-	 * @return int 0 on success, < 0 on error
-	 */
-	public function addElementInUserHistory(int $userid, int $elementid, string $elementtype)
-	{
-		global $user, $conf;
-
-		$error = 0;
-		$this->db->begin();
-
-		// We try to load the element in the user history to check if it's already existing
-		$res = $this->fetch(0, $userid, $elementid, $elementtype);
-
-		if($res < 0) {
-			$error++;
-		}
-
-		if(!$error) {
-			if ($res > 0) { // Element is already in history, we just update the last view date
-				$this->date_last_view = dol_now();
-				$res = $this->update($user);
-			} else { // Element is not in user navigation history so we add it
-				$this->fk_user = $userid;
-				$this->element_id = $elementid;
-				$this->element_type = $elementtype;
-				$this->date_last_view = dol_now();
-
-				$res = $this->create($user);
-			}
-		}
-
-		if($res < 0) {
-			$error++;
-		}
-
-		if(!$error) {
-			$res = $this->cleanUserHistory($user->id,  (int) getDolGlobalString('USERNAVHISTORY_MAX_ELEMENT_NUMBER'));
-			if($res < 0) {
-				$error++;
-			}
-		}
-
-		if(!$error) {
-			$this->db->commit();
-			return 0;
-		} else {
-			$this->db->rollback();
-			return -1;
-		}
-	}
-
-	/**
-	 * Remove user navigation history to only keep $limit elements
-	 *
-	 * @param int $userid ID of the concerned user
-	 * @param int $limit Number of navigation history to keep
-	 * @return int 1 on success, < 0 on error
-	 */
-	public function cleanUserHistory(int $userid, int $nbToKeep)
-	{
-		$sqlLastN = 'SELECT rowid FROM (SELECT rowid FROM '.MAIN_DB_PREFIX.$this->table_element;
-		$sqlLastN.= ' WHERE fk_user = '.$userid;
-		$sqlLastN.= ' ORDER BY date_last_view DESC LIMIT '.$nbToKeep.') foo';
-
-		$sql = 'DELETE FROM '.MAIN_DB_PREFIX.$this->table_element;
-		$sql.= ' WHERE fk_user = '.$userid;
-		$sql.= ' AND rowid NOT IN ('.$sqlLastN.')';
-
-		$resql = $this->db->query($sql);
-		if(!$resql) {
-			$this->errors[] = $this->db->lasterror();
-			return -1;
-		}
-
-		return 1;
-	}
-
-
-	/**
 	 * Create a new object instance based on the element type
 	 * Fetch the object if id is provided
 	 *
@@ -999,10 +913,33 @@ class UserNavHistory extends CommonObject
 	}
 
 	/**
+	 * Say if the core can load an object from its type. The ajax tooltip needs it, and it does not work for some types (payments).
+	 *
+	 * @param string $elementType Type of element
+	 * @return bool
+	 */
+	public static function isLoadableByCore($elementType)
+	{
+		static $cache = array();
+
+		if (!isset($cache[$elementType])) {
+			$cache[$elementType] = false;
+			if (function_exists('getElementProperties')) {
+				$properties = getElementProperties($elementType);
+				$file = '/'.trim($properties['classpath'], '/').'/'.$properties['classfile'].'.class.php';
+				$cache[$elementType] = is_readable(dol_buildpath($file, 0));
+			}
+		}
+
+		return $cache[$elementType];
+	}
+
+	/**
 	 * Say if a user can still read an object of the history. Same check as the core tooltips (core/ajax/ajaxtooltip.php).
 	 *
 	 * @param User			$user		User
-	 * @param CommonObject	$object		Object to check
+	 * @param object		$object		Object to check: id, element, module and table_element are enough, except for the types of
+	 *									UserNavHistoryVisit::ELEMENTS_TO_LOAD that must be loaded
 	 * @return bool
 	 */
 	public static function canUserReadObject($user, $object)
