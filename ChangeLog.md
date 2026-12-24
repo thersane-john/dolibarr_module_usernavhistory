@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- NEW : history bar on one line, the oldest elements are hidden first when space is missing, long names shortened, panel with the visit times, phone layout
+- FIX : public forms (conference and booth suggestions) blocked by the recording of the history for anonymous visitors
+- FIX : nothing shown nor recorded on public pages, customer portals, popups, print pages and for external users
+- FIX : elements the user can no longer read, and deleted elements, are no longer shown
+
 
 
 ## 1.3

@@ -109,6 +109,10 @@ class UserNavHistory extends CommonObject
 	public $element_id;
 	public $element_type;
 	public $date_last_view;
+	/**
+	 * @var CommonObject|int|null Visited object, loaded by fetchAll()
+	 */
+	public $object;
 	// END MODULEBUILDER PROPERTIES
 
 
@@ -289,7 +293,8 @@ class UserNavHistory extends CommonObject
 					$record->setVarsFromFetchObj($obj);
 					$record->object = $this->getObjectByElement($record->element_type, $record->element_id);
 
-					if($record->object){
+					// getObjectByElement() returns an object without id when the element was deleted
+					if (is_object($record->object) && $record->object->id > 0) {
 						$records[$record->id] = $record;
 					}
 
@@ -493,7 +498,7 @@ class UserNavHistory extends CommonObject
 		}
 
 		if(!$error) {
-			$res = $this->cleanUserHistory($user->id,  getDolGlobalString('USERNAVHISTORY_MAX_ELEMENT_NUMBER'));
+			$res = $this->cleanUserHistory($user->id,  (int) getDolGlobalString('USERNAVHISTORY_MAX_ELEMENT_NUMBER'));
 			if($res < 0) {
 				$error++;
 			}
@@ -893,6 +898,8 @@ class UserNavHistory extends CommonObject
 	public static function getMainMenuFromElement(string $url) {
 		global $db;
 
+		static $cache = array();
+
 		if(empty($url) || empty(DOL_URL_ROOT)) {
 			return '';
 		}
@@ -925,16 +932,113 @@ class UserNavHistory extends CommonObject
 			$urlPartie = substr($urlPartie, 0, $posParametre);
 		}
 
+		if (isset($cache[$urlPartie])) {
+			return $cache[$urlPartie];
+		}
+		$cache[$urlPartie] = '';
+
 		//prendre la fin du lien et recherche dans la table llx_menu colonne url
-		$sql =  "SELECT fk_mainmenu FROM ".MAIN_DB_PREFIX."menu WHERE url LIKE '%" . $urlPartie . "%' LIMIT 1";
+		$sql =  "SELECT fk_mainmenu FROM ".MAIN_DB_PREFIX."menu WHERE url LIKE '%" . $db->escape($urlPartie) . "%' LIMIT 1";
 
 		// si je trouve je prend fk_mainmenu
 		$resql = $db->query($sql);
 		if ($resql && $db->num_rows($resql) >  0) {
 				$obj = $db->fetch_object($resql);
-				return $obj->fk_mainmenu;
+				$cache[$urlPartie] = (string) $obj->fk_mainmenu;
 		}
 
-		return '';
+		return $cache[$urlPartie];
+	}
+
+	/**
+	 * Say if the history can be shown and recorded on the current page.
+	 * Only for a logged internal user, on a normal page of the back office: never on public pages, customer portals,
+	 * print pages, popups and pages shown inside another page.
+	 *
+	 * @return bool
+	 */
+	public static function isAvailableOnPage()
+	{
+		global $conf, $user;
+
+		// Anonymous visitor, or external user (customer or supplier account)
+		if (empty($user->id) || $user->id <= 0 || !empty($user->socid)) {
+			return false;
+		}
+
+		// Public pages and customer portals. A portal may run with a technical internal user, so the user is not enough
+		if (defined('NOLOGIN') || defined('WEBPORTAL')) {
+			return false;
+		}
+		$scripts = array($_SERVER['PHP_SELF'], empty($_SERVER['SCRIPT_FILENAME']) ? '' : $_SERVER['SCRIPT_FILENAME']);
+		foreach ($scripts as $script) {
+			if (preg_match('#/(public|externalaccess/www)/#', str_replace(DOL_DOCUMENT_ROOT, '', (string) $script))) {
+				return false;
+			}
+		}
+
+		// Print page, popup
+		if (GETPOST('optioncss', 'aZ09') == 'print' || GETPOST('dol_openinpopup', 'aZ09')) {
+			return false;
+		}
+
+		// Page shown without the top menu: a page opened in a window or a frame of another page
+		// (as the agenda of a mail application), the history belongs to the page around it
+		if (!empty($conf->dol_hide_topmenu) || GETPOST('dol_hide_topmenu', 'int')) {
+			return false;
+		}
+
+		// Full-screen applications (comma separated URL parts, hidden conf)
+		foreach (explode(',', getDolGlobalString('USERNAVHISTORY_EXCLUDED_URLS', '/communicationhub/')) as $excludedUrl) {
+			if (trim($excludedUrl) !== '' && strpos($_SERVER['PHP_SELF'], trim($excludedUrl)) !== false) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Say if a user can still read an object of the history. Same check as the core tooltips (core/ajax/ajaxtooltip.php).
+	 *
+	 * @param User			$user		User
+	 * @param CommonObject	$object		Object to check
+	 * @return bool
+	 */
+	public static function canUserReadObject($user, $object)
+	{
+		require_once DOL_DOCUMENT_ROOT.'/core/lib/security.lib.php';
+
+		$element = $object->element;
+		$module = empty($object->module) ? $element : $object->module;
+		$table = $object->table_element;
+		$feature2 = '';
+
+		if ($element == 'user') {
+			if ($user->id == $object->id) {
+				return true;
+			}
+			$feature2 = 'user';
+		} elseif ($element == 'product') {
+			$module = (property_exists($object, 'type') && $object->type == 1) ? 'service' : 'produit';
+			$table = 'product&product';
+		} elseif ($module != $element && $user->hasRight($module, $element)) {
+			$feature2 = $element;
+		}
+
+		// restrictedArea() also checks the write rights asked by the action of the current page (create, delete...).
+		// They are about the object of the page, not about the ones of the history: hide the request during the check.
+		$savedGet = $_GET;
+		$savedPost = $_POST;
+		$_GET = array();
+		$_POST = array();
+		try {
+			$result = restrictedArea($user, $module, $object, $table, $feature2, 'fk_soc', 'rowid', 0, 1);
+		} finally {
+			$_GET = $savedGet;
+			$_POST = $savedPost;
+		}
+
+		return $result > 0;
 	}
 }

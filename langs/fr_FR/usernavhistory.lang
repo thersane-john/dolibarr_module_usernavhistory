@@ -31,5 +31,8 @@ UserNavHistorySetupPage = Réglages du module Historique navigation utilisateur
 
 
 LastNElementViewed=Derniers %s éléments consultés
+UserNavHistoryTitle = Historique
+UserNavHistoryOpen = Ouvrir l'historique
+UserNavHistoryClose = Fermer l'historique
 
 USERNAVHISTORY_MAX_ELEMENT_NUMBER = Nombre d'éléments maximum affichés sur le fil d'Ariane

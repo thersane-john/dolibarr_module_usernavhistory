@@ -31,6 +31,9 @@ UserNavHistorySetupPage = Réglage du module Historique de navigation utilisateu
 
 
 LastNElementViewed = Last %s element viewed
+UserNavHistoryTitle = History
+UserNavHistoryOpen = Open the history
+UserNavHistoryClose = Close the history
 
 USERNAVHISTORY_MAX_ELEMENT_NUMBER = Displayed items in breadcrumb
 
